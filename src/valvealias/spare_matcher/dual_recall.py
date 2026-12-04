@@ -41,11 +41,15 @@ def vlv_bm25_scores(
     gasket_items: Sequence[GasketCatalogItem],
     vlv_qterms: Sequence[str],
     vlv_bscale: float = 1.0,
+    vlv_soft_terms: Sequence[str] = (),
+    vlv_soft_weight: float = 0.35,
 ) -> Tuple[Dict[str, float], Dict[str, Tuple[str, ...]]]:
     vlv_ndocs = len(gasket_items)
     if vlv_ndocs == 0:
         return {}, {}
     vlv_exp_q = vlv_query_subterms(vlv_qterms)
+    vlv_primary_set = set(vlv_exp_q)
+    vlv_soft_q = [t for t in vlv_query_subterms(vlv_soft_terms) if t not in vlv_primary_set]
     vlv_tok_map = {it.gasket_id: vlv_doc_tokens(it) for it in gasket_items}
     vlv_avg = sum(len(t) for t in vlv_tok_map.values()) / float(vlv_ndocs)
     if vlv_avg <= 0.0:
@@ -54,6 +58,12 @@ def vlv_bm25_scores(
     for vlv_tlist in vlv_tok_map.values():
         for vlv_ut in set(vlv_tlist):
             vlv_df[vlv_ut] = vlv_df.get(vlv_ut, 0) + 1
+
+    def _vlv_term_weight(vlv_qt: str, vlv_fr: int, vlv_dlen: int) -> float:
+        vlv_dfv = vlv_df.get(vlv_qt, 1)
+        vlv_idf = math.log(1.0 + (vlv_ndocs - vlv_dfv + 0.5) / (vlv_dfv + 0.5))
+        vlv_den = vlv_fr + 1.5 * (0.25 + 0.75 * (vlv_dlen / vlv_avg))
+        return vlv_idf * (vlv_fr * 2.5) / vlv_den
 
     vlv_scores: Dict[str, float] = {}
     vlv_m_map: Dict[str, Tuple[str, ...]] = {}
@@ -72,10 +82,16 @@ def vlv_bm25_scores(
                 vlv_fr = 1
             if vlv_fr > 0:
                 vlv_matched.append(vlv_qt)
-                vlv_dfv = vlv_df.get(vlv_qt, 1)
-                vlv_idf = math.log(1.0 + (vlv_ndocs - vlv_dfv + 0.5) / (vlv_dfv + 0.5))
-                vlv_den = vlv_fr + 1.5 * (0.25 + 0.75 * (vlv_dlen / vlv_avg))
-                vlv_tot += vlv_idf * (vlv_fr * 2.5) / vlv_den
+                vlv_tot += _vlv_term_weight(vlv_qt, vlv_fr, vlv_dlen)
+        # 旧用途等软上下文词只按折减权重贡献，绝不具备排除候选的能力。
+        for vlv_sqt in vlv_soft_q:
+            vlv_sfr = vlv_tf.get(vlv_sqt, 0)
+            if vlv_sfr == 0 and vlv_sqt in vlv_blob:
+                vlv_sfr = 1
+            if vlv_sfr > 0:
+                if vlv_sqt not in vlv_matched:
+                    vlv_matched.append(vlv_sqt)
+                vlv_tot += vlv_soft_weight * _vlv_term_weight(vlv_sqt, vlv_sfr, vlv_dlen)
         if vlv_tot > 0.0:
             vlv_scores[gasket_item.gasket_id] = vlv_tot * vlv_bscale
             vlv_m_map[gasket_item.gasket_id] = tuple(sorted(set(vlv_matched)))
@@ -87,14 +103,19 @@ def vlv_secondary_channel_score(
     vlv_qterms: Sequence[str],
     vlv_tzone: str,
     vlv_sscale: float = 1.0,
+    vlv_soft_terms: Sequence[str] = (),
+    vlv_soft_weight: float = 0.35,
 ) -> Tuple[float, str]:
     vlv_cl = gasket_item.gasket_code.lower()
     vlv_tt = " ".join(gasket_item.vlv_tags).lower()
     vlv_ph = 0.50 if any(t and (t in vlv_cl or vlv_cl.startswith(t)) for t in vlv_qterms) else 0.0
     vlv_th = sum(1 for t in vlv_qterms if t and t in vlv_tt)
     vlv_co = vlv_th / float(max(1, len(vlv_qterms)))
+    vlv_soft_hits = sum(1 for t in vlv_soft_terms if t and t.lower() in vlv_tt)
+    vlv_soft_co = vlv_soft_hits / float(max(1, len(vlv_soft_terms))) if vlv_soft_terms else 0.0
     vlv_zb = 0.35 if (vlv_tzone and gasket_item.hull_system == vlv_tzone) else 0.0
-    return (vlv_ph + 0.5 * vlv_co + vlv_zb) * vlv_sscale, "vlv_lexicon_channel"
+    vlv_soft_boost = 0.25 * float(vlv_soft_weight) * vlv_soft_co
+    return (vlv_ph + 0.5 * vlv_co + vlv_zb + vlv_soft_boost) * vlv_sscale, "vlv_lexicon_channel"
 
 
 def vlv_ips_weight(vlv_exp_pos: int) -> float:
@@ -110,18 +131,27 @@ def _vlv_dual_pass(
     vlv_bscale: float,
     vlv_sscale: float,
     vlv_tier: int,
+    vlv_soft_terms: Sequence[str] = (),
 ) -> List[GasketRecallHit]:
     vlv_pool = [it for it in vlv_vis_items if not vlv_tzone or it.hull_system == vlv_tzone]
     if not vlv_pool:
         return []
-    vlv_bmap, vlv_mmap = vlv_bm25_scores(vlv_pool, vlv_qterms, vlv_bscale=vlv_bscale)
+    vlv_bmap, vlv_mmap = vlv_bm25_scores(
+        vlv_pool, vlv_qterms, vlv_bscale=vlv_bscale, vlv_soft_terms=vlv_soft_terms
+    )
     if not vlv_bmap:
         return []
     vlv_smap: Dict[str, float] = {}
     vlv_nmap: Dict[str, str] = {}
     for gasket_item in vlv_pool:
         if gasket_item.gasket_id in vlv_bmap:
-            vlv_sv, vlv_nt = vlv_secondary_channel_score(gasket_item, vlv_qterms, vlv_tzone, vlv_sscale=vlv_sscale)
+            vlv_sv, vlv_nt = vlv_secondary_channel_score(
+                gasket_item,
+                vlv_qterms,
+                vlv_tzone,
+                vlv_sscale=vlv_sscale,
+                vlv_soft_terms=vlv_soft_terms,
+            )
             vlv_smap[gasket_item.gasket_id] = vlv_sv
             vlv_nmap[gasket_item.gasket_id] = vlv_nt
 
@@ -161,6 +191,7 @@ def vlv_execute_recall(
     vlv_mreason: str = "",
     vlv_bscale: float = 1.0,
     vlv_sscale: float = 1.0,
+    vlv_soft_terms: Sequence[str] = (),
 ) -> GasketRecallResult:
     if vlv_all_masked:
         return GasketRecallResult(
@@ -177,10 +208,17 @@ def vlv_execute_recall(
             vlv_hits=(),
         )
     vlv_trc: List[str] = ["vlv:tier0_strict_visible_recall"]
-    vlv_rhits = _vlv_dual_pass(vlv_vis_items, vlv_qterms, vlv_tzone, vlv_bscale, vlv_sscale, vlv_tier=0)
+    vlv_rhits = _vlv_dual_pass(
+        vlv_vis_items, vlv_qterms, vlv_tzone, vlv_bscale, vlv_sscale, vlv_tier=0,
+        vlv_soft_terms=vlv_soft_terms,
+    )
 
     if not vlv_rhits and vlv_tzone:
-        vlv_rhits = _vlv_dual_pass(vlv_vis_items, vlv_qterms, "", vlv_bscale, vlv_sscale, vlv_tier=0)
+        vlv_trc.append("vlv:zone_filter_zero_relax_to_all_systems")
+        vlv_rhits = _vlv_dual_pass(
+            vlv_vis_items, vlv_qterms, "", vlv_bscale, vlv_sscale, vlv_tier=0,
+            vlv_soft_terms=vlv_soft_terms,
+        )
 
     if not vlv_rhits:
         vlv_trc.append("vlv:zero_relevant_hits")

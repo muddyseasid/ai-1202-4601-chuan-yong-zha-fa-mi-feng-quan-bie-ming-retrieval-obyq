@@ -34,13 +34,29 @@
 - `POST /api/v1/catalog/publish` → `200 OK` / `409 Conflict`：校验 `expected_generation` 乐观锁后签发新世代。
 - `POST /api/v1/catalog/restore` → `200 OK` / `409 Conflict`：按历史快照恢复主目录并继续递增目录世代号，保留独立禁售约束。
 - `POST /api/v1/restrictions` / `POST /api/v1/grants` / `POST /api/v1/telemetry` → `200 OK`：分别推进 `restriction` / `telemetry` 世代。
-- `GET /api/v1/receipts/<receipt_id>` → `200 OK`（有效） / `409 Conflict`（世代已漂移） / `404 Not Found`。
-- `POST /api/v1/receipts/<receipt_id>/feedback` → `200 OK` / `409 Conflict`（陈旧回执拦截）。
+- `GET /api/v1/grants` → `200 OK`：列出授权凭据，可用 `?user_id=` 过滤。
+- `GET /api/v1/receipts/<receipt_id>` → `200 OK`（有效） / `403 Forbidden`（持有人不一致 `VLV_RECEIPT_OWNER_MISMATCH`、授权撤销 `VLV_GRANT_REVOKED`、过期 `VLV_GRANT_EXPIRED`、未生效 `VLV_GRANT_NOT_YET_ACTIVE`） / `409 Conflict`（世代已漂移） / `404 Not Found`。核验人身份取 `?user_id=`、JSON/表单 `user_id` 或 `X-User-Id` / `X-Operator-Id` 头；核验时点取 `?at=`，缺省为当前 UTC。
+- `POST /api/v1/receipts/<receipt_id>/feedback` → `200 OK` / `403 Forbidden`（越权或授权失效） / `409 Conflict`（陈旧回执拦截）；请求体可带 `user_id`。
+
+## 3.1 多轮会话上下文契约（燃油管系 → 补口径 / 改查压载水系）
+
+- `POST /api/v1/gaskets` 请求体与 `GET /api/v1/gaskets` 的重复 `history` 参数接受历史轮次；元素为查询字符串，或 `{"text": "...", "zone": "燃油管系"}` 结构化轮次。CLI 用可重复的 `--history` 传入。
+- 上下文按维度合并并在 `query_analysis.dialog_context` 输出轨迹：
+  - **规格槽位继承**：当前轮未显式给出的 `DN<口径>` / `PN<压力>` 从历史补齐；当前轮显式给出的值覆盖旧值。历史中的口语别名同样经生效词典改写为规范材料/类型词（如 `大闸皮圈` → `氟橡胶阀座密封圈`），作为主召回词补召回（`query_analysis.expanded_terms`）。
+  - **同用途线程**：历史用途/工况词（`耐油` 等）进入 `context_soft_terms`，以折减权重参与加分，不构成硬过滤；当前轮未带分区时可继承历史 `hull_system` 作为召回分区（零命中时沿用既有“去分区放宽”轨迹）。
+  - **换系隔离**：当前轮显式分区与历史分区不同、文本识别到新管系、或历史用途/材料词只与目录中另一分区词表亲和时，判定 `switched_system=true`；旧分区、旧用途词与旧系统绑定材料进入 `released_usage`，既不进主召回词也不进软词、不作为过滤条件，确保本次合用件（如压载水系 `VLV-103`）不会被旧用途挤出 `gasket_matches`。
+- 回执 `receipt` 增加 `owner_id`（与 `user_id` 同值）与 `grant_snapshot`；绑定操作员的回执号种子包含 `owner_id`，因此两人对同一清单、同一评估时刻查询也得到不同 `receipt_id`。无 `user_id` 的匿名回执保持旧回执号算法与仅世代核验语义。
+
+## 3.2 回执授权闸门契约
+
+- 回执签发时绑定签发人 `user_id` 与当时授权快照（`vlv_issued_receipts.vlv_owner_id`、`vlv_grant_snapshot_json`，旧库启动时自动 `ALTER TABLE` 补列）。
+- 核验顺序：回执存在性 → 持有人/授权闸门 → 四维世代校对。授权窗口与禁售窗口一致按左闭右开 `[win_start, win_end)` 判定；`revoked=true` 立即拒绝。
+- 授权变更（`POST /api/v1/grants`）会推进 `restriction` 世代，因此撤销后旧回执同时存在世代漂移；授权闸门优先返回 `403` 原因码，校验体仍携带 `mismatched_slots` 与 bound/live 世代对照。
 
 ## 4. CLI 子命令约定
 
 - `python3 -m valvealias init-db [--force]`：建表并幂等装载 `sample_data/baseline_seed.json`。
 - `python3 -m valvealias status`：打印当前数据库状态与四维世代。
-- `python3 -m valvealias lookup-gasket --query "..." [--at ...] [--zone ...]`：执行单次查询并输出结构化 JSON。
+- `python3 -m valvealias lookup-gasket --query "..." [--at ...] [--zone ...] [--user-id ...] [--history ...] [--export-receipt ...]`：执行单次查询并输出结构化 JSON；`--history` 可重复传入多轮上下文。
 - `python3 -m valvealias demo-dirty`：一键演示脏查询退化、零结果轨迹与坏行隔离。
-- `python3 -m valvealias stage / publish / restore / verify-receipt / feedback`：直接从终端验证目录发布、回滚与回执防漂移。
+- `python3 -m valvealias stage / publish / restore / verify-receipt / feedback`：直接从终端验证目录发布、回滚与回执防漂移；`verify-receipt` 与 `feedback` 支持 `--user-id`（核验人须为回执持有人），`verify-receipt` 支持 `--at` 核验时点；授权类拒绝退出码为 `3`，世代/缺参类失败为 `2`。

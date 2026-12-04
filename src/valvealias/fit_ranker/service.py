@@ -10,6 +10,16 @@ from valvealias.fit_ranker.seal_scoring import vlv_select_entries
 
 
 class GasketRankerService:
+    # 授权类拦截状态：空清单不是“无候选”，而是“无授权证据”，需给出可观测拒答依据。
+    VLV_AUTH_BLOCK_STATUSES = frozenset(
+        {
+            "VLV_OPERATOR_SUSPENDED",
+            "VLV_GRANT_EXPIRED",
+            "VLV_GRANT_REVOKED",
+            "VLV_GRANT_NOT_YET_ACTIVE",
+        }
+    )
+
     def __init__(self, vlv_conn: Optional[sqlite3.Connection] = None) -> None:
         self._vlv_conn = vlv_conn
 
@@ -61,7 +71,12 @@ class GasketRankerService:
         vlv_at: str = "2026-12-02T10:00:00Z",
     ) -> GasketRankingPlan:
         if not vlv_rec.vlv_hits:
-            vlv_ref = "VLV_REFUSED_NO_AUTHORIZED_EVIDENCE" if "lexicon" == "dialog_rag" else ""
+            if vlv_rec.vlv_status in self.VLV_AUTH_BLOCK_STATUSES:
+                vlv_ref = "VLV_REFUSED_NO_AUTHORIZED_EVIDENCE"
+            elif "lexicon" == "dialog_rag":
+                vlv_ref = "VLV_REFUSED_NO_AUTHORIZED_EVIDENCE"
+            else:
+                vlv_ref = ""
             return GasketRankingPlan(vlv_outcome_code=vlv_rec.vlv_status, vlv_entries=(), vlv_answer=vlv_ref)
         vlv_imap = {it.gasket_id: it for it in gasket_items}
         vlv_ents = vlv_select_entries(vlv_rec.vlv_hits, vlv_imap, vlv_bundle.vlv_signals, vlv_limit=vlv_limit)

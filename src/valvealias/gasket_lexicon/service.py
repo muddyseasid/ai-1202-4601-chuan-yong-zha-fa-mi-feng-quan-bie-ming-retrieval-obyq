@@ -5,10 +5,10 @@ from valvealias.gasket_lexicon.contracts import GasketParsedQuery, GasketTermRul
 from valvealias.gasket_lexicon.alias_spans import (
     vlv_build_equivalence_classes,
     vlv_detect_rule_overlaps,
-    vlv_merge_dialog_context,
     vlv_rewrite_with_spans,
     vlv_select_best_rules,
 )
+from valvealias.gasket_lexicon.dialog_context import vlv_build_dialog_context
 
 
 class GasketLexiconService:
@@ -80,15 +80,28 @@ class GasketLexiconService:
         self,
         gasket_query: str,
         vlv_at: str,
-        vlv_history: Optional[Sequence[str]] = None,
+        vlv_history: Optional[Sequence[Any]] = None,
+        vlv_known_zones: Optional[Sequence[str]] = None,
+        vlv_current_zone: str = "",
+        vlv_zone_vocab: Optional[Dict[str, Sequence[str]]] = None,
     ) -> GasketParsedQuery:
         vlv_rules = self.list_vlv_rules()
         vlv_amap = vlv_select_best_rules(vlv_rules, vlv_at)
         vlv_ntxt, vlv_rtxt, vlv_sp, vlv_exp = vlv_rewrite_with_spans(gasket_query, vlv_amap)
-        vlv_carry = vlv_merge_dialog_context(vlv_exp, list(vlv_history or ()))
-        for vlv_ct in vlv_carry:
-            if vlv_ct not in vlv_exp:
-                vlv_exp.append(vlv_ct)
+        vlv_current_rule_terms = tuple(sp.vlv_rewritten for sp in vlv_sp if sp.vlv_rule_id and sp.vlv_rewritten)
+        vlv_dialog = vlv_build_dialog_context(
+            vlv_current_query=gasket_query,
+            vlv_current_rule_terms=vlv_current_rule_terms,
+            vlv_history=list(vlv_history or ()),
+            vlv_active_map=vlv_amap,
+            vlv_known_zones=list(vlv_known_zones or ()),
+            vlv_current_zone=vlv_current_zone,
+            vlv_zone_vocab=vlv_zone_vocab,
+        )
+        vlv_terms = list(vlv_exp)
+        for vlv_ct in vlv_dialog.vlv_primary_extra_terms:
+            if vlv_ct not in vlv_terms:
+                vlv_terms.append(vlv_ct)
         vlv_eq = vlv_build_equivalence_classes(vlv_rules)
         vlv_ovs = vlv_detect_rule_overlaps(vlv_rules)
         return GasketParsedQuery(
@@ -97,8 +110,10 @@ class GasketLexiconService:
             vlv_rewritten_query=vlv_rtxt,
             vlv_lex_gen=self.current_vlv_lex_gen(),
             vlv_spans=tuple(vlv_sp),
-            vlv_terms=tuple(vlv_exp),
+            vlv_terms=tuple(vlv_terms),
             vlv_equiv_map=vlv_eq,
             vlv_overlaps=tuple(vlv_ovs),
-            vlv_carryover=vlv_carry,
+            vlv_carryover=vlv_dialog.vlv_carryover_hints,
+            vlv_context_soft_terms=vlv_dialog.vlv_soft_terms,
+            vlv_dialog_context=vlv_dialog.serialize_vlv_dialog(),
         )

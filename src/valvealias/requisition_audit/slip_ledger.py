@@ -16,8 +16,13 @@ def vlv_compute_edition_digest(vlv_editions: GasketEditionVector, vlv_iids: Sequ
     return hashlib.sha256(vlv_body.encode("utf-8")).hexdigest()[:24]
 
 
-def vlv_build_receipt_id(vlv_at: str, gasket_query: str, vlv_dig: str) -> str:
-    vlv_seed = f"{vlv_at}|{gasket_query}|{vlv_dig}|REQ"
+def vlv_build_receipt_id(vlv_at: str, gasket_query: str, vlv_dig: str, vlv_owner_id: str = "") -> str:
+    # 匿名/旧链路（owner 为空）保持历史种子，回执号完全不变；
+    # 绑定操作员的回执把 owner 纳入哈希，使两人查到同一清单也各领各的回执号。
+    if vlv_owner_id:
+        vlv_seed = f"{vlv_at}|{gasket_query}|{vlv_dig}|owner={vlv_owner_id}|REQ"
+    else:
+        vlv_seed = f"{vlv_at}|{gasket_query}|{vlv_dig}|REQ"
     return "REQ-" + hashlib.sha256(vlv_seed.encode("utf-8")).hexdigest()[:12].upper()
 
 

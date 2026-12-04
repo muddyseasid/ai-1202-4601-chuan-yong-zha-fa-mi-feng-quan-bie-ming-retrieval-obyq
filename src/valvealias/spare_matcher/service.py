@@ -16,6 +16,7 @@ class GasketRecallService:
         vlv_tzone: str = "",
         vlv_bscale: float = 1.0,
         vlv_sscale: float = 1.0,
+        vlv_soft_terms: Sequence[str] = (),
     ) -> GasketRecallResult:
         vlv_vset = set(vlv_vis.vlv_visible_ids)
         vlv_vitems = [it for it in gasket_items if it.gasket_id in vlv_vset]
@@ -27,4 +28,5 @@ class GasketRecallService:
             vlv_mreason=vlv_vis.vlv_mask_reason,
             vlv_bscale=vlv_bscale,
             vlv_sscale=vlv_sscale,
+            vlv_soft_terms=vlv_soft_terms if vlv_soft_terms else vlv_parsed.vlv_context_soft_terms,
         )

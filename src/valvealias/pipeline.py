@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -13,7 +14,11 @@ from valvealias.marine_spec_gate.service import GasketRestrictionService
 from valvealias.spare_matcher.service import GasketRecallService
 from valvealias.pressure_telemetry.service import GasketTelemetryService
 from valvealias.fit_ranker.service import GasketRankerService
-from valvealias.requisition_audit.service import GasketAuditService, GasketStaleReceiptError
+from valvealias.requisition_audit.service import (
+    GasketAuditService,
+    GasketReceiptAuthorizationError,
+    GasketStaleReceiptError,
+)
 
 
 class GasketLookupPipeline:
@@ -56,18 +61,37 @@ class GasketLookupPipeline:
         user_id: Optional[str] = None,
         subject_id: str = "",
         layer: str = "",
-        history: Optional[Sequence[str]] = None,
+        history: Optional[Sequence[Any]] = None,
         export_receipt_path: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """执行从词典解析、禁售过滤、双路召回、双时点遥测到重排与回执签发的完整链路。"""
         with self.vlv_lock:
+            items = self.vlv_catalog.list_vlv_items()
+            vlv_known_zones = tuple(sorted({str(it.hull_system) for it in items if it.hull_system}))
+            vlv_zone_vocab: Dict[str, List[str]] = {}
+            for it in items:
+                vlv_signals = vlv_zone_vocab.setdefault(str(it.hull_system), [])
+                vlv_signals.extend(
+                    [
+                        str(it.gasket_title),
+                        str(it.gasket_code),
+                        *[str(t) for t in it.vlv_tags],
+                        str(it.vlv_meta.get("passage", "")),
+                    ]
+                )
             parsed = self.vlv_lexicon.parse_vlv_request(
                 query_text,
                 at,
                 history,
+                vlv_known_zones=vlv_known_zones,
+                vlv_current_zone=zone or "",
+                vlv_zone_vocab=vlv_zone_vocab,
             )
-            items = self.vlv_catalog.list_vlv_items()
+            # 续查上下文可能在同线程内继承上一轮分区；换系时 dialog 模块已释放旧用途。
+            vlv_dialog = parsed.vlv_dialog_context or {}
+            effective_zone = zone or str(vlv_dialog.get("effective_zone", "") or "")
             cat_gen = self.vlv_catalog.current_vlv_cat_gen()
+            vlv_grant = self.vlv_restriction.get_vlv_grant(user_id)
             visibility = self.vlv_restriction.evaluate_vlv_items(
                 items,
                 at,
@@ -77,7 +101,7 @@ class GasketLookupPipeline:
                 parsed,
                 items,
                 visibility,
-                zone,
+                effective_zone,
             )
             bundle = self.vlv_telemetry.resolve_vlv_bundle(items, at)
             plan = self.vlv_ranker.rank_vlv_candidates(
@@ -97,6 +121,8 @@ class GasketLookupPipeline:
                 bundle.vlv_tel_gen,
                 at,
                 export_receipt_path,
+                vlv_owner_id=user_id or "",
+                vlv_grant=vlv_grant,
             )
             plan_data = plan.serialize_vlv_plan()
             return {
@@ -166,6 +192,16 @@ class GasketLookupPipeline:
         with self.vlv_lock:
             return self.vlv_restriction.upsert_vlv_grant(payload, at)
 
+    def list_vlv_grants(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.vlv_lock:
+            if user_id:
+                vlv_grant = self.vlv_restriction.get_vlv_grant(user_id)
+                return [vlv_grant.serialize_vlv_grant()] if vlv_grant is not None else []
+            vlv_rows = self.vlv_store.connection.execute(
+                "SELECT vlv_state_json FROM vlv_runtime_state WHERE vlv_state_key LIKE 'vlv_grant:%' ORDER BY vlv_state_key"
+            ).fetchall()
+            return [json.loads(str(row[0])) for row in vlv_rows]
+
     def ingest_vlv_telemetry(self, payload: Dict[str, Any], at: str) -> Dict[str, Any]:
         with self.vlv_lock:
             return self.vlv_telemetry.ingest_vlv_point(payload, at)
@@ -178,15 +214,27 @@ class GasketLookupPipeline:
         with self.vlv_lock:
             return self.vlv_ranker.reset_vlv_breaker(at)
 
-    def verify_vlv_receipt(self, receipt_id: str) -> Dict[str, Any]:
+    def verify_vlv_receipt(
+        self,
+        receipt_id: str,
+        user_id: Optional[str] = None,
+        at: Optional[str] = None,
+    ) -> Dict[str, Any]:
         with self.vlv_lock:
-            chk = self.vlv_audit.verify_vlv_receipt(receipt_id)
+            chk = self.vlv_audit.verify_vlv_receipt(receipt_id, user_id, at)
             return chk.serialize_vlv_check()
 
-    def submit_vlv_feedback(self, receipt_id: str, note: str, at: str) -> Dict[str, Any]:
+    def submit_vlv_feedback(
+        self,
+        receipt_id: str,
+        note: str,
+        at: str,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         with self.vlv_lock:
-            return self.vlv_audit.submit_vlv_feedback(receipt_id, note, at)
+            return self.vlv_audit.submit_vlv_feedback(receipt_id, note, at, user_id)
 
 
 GasketPipelineConflictError = GasketCatalogConflictError
 GasketPipelineStaleReceiptError = GasketStaleReceiptError
+GasketPipelineReceiptAuthorizationError = GasketReceiptAuthorizationError

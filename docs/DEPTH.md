@@ -9,13 +9,13 @@
 
 | 编号 | 模块名称 | 职责摘要 | 核心文件 | 验证测试 |
 | --- | --- | --- | --- | --- |
-| M1 | 别名词典与字符偏移 | 解析船厂口语别名并保留原询单字符区间与词典世代。 | `src/valvealias/gasket_lexicon/contracts.py`, `src/valvealias/gasket_lexicon/alias_spans.py`, `src/valvealias/gasket_lexicon/service.py` | `tests/test_gasket_lexicon.py` |
+| M1 | 别名词典与字符偏移 | 解析船厂口语别名并保留原询单字符区间与词典世代；多轮上下文按规格槽位继承并隔离旧用途。 | `src/valvealias/gasket_lexicon/contracts.py`, `src/valvealias/gasket_lexicon/alias_spans.py`, `src/valvealias/gasket_lexicon/dialog_context.py`, `src/valvealias/gasket_lexicon/service.py` | `tests/test_gasket_lexicon.py`, `tests/test_dialog_context.py` |
 | M2 | 密封件目录暂存与回滚 | 隔离坏行并按乐观锁签发或回滚密封件目录世代。 | `src/valvealias/seal_catalog/contracts.py`, `src/valvealias/seal_catalog/edition_store.py`, `src/valvealias/seal_catalog/service.py` | `tests/test_seal_catalog.py` |
-| M3 | 耐压公差与禁装校核 | 按半开窗口与船级社禁装清单筛除超公差备件。 | `src/valvealias/marine_spec_gate/contracts.py`, `src/valvealias/marine_spec_gate/tolerance_guard.py`, `src/valvealias/marine_spec_gate/service.py` | `tests/test_marine_spec_gate.py` |
-| M4 | 词条与料号双路召回 | 结合词条倒排与尺寸料号通道执行秩融合召回。 | `src/valvealias/spare_matcher/contracts.py`, `src/valvealias/spare_matcher/dual_recall.py`, `src/valvealias/spare_matcher/service.py` | `tests/test_spare_matcher.py` |
+| M3 | 耐压公差与禁装校核 | 按半开窗口与船级社禁装清单筛除超公差备件；授权窗口撤销/过期同样半开判定。 | `src/valvealias/marine_spec_gate/contracts.py`, `src/valvealias/marine_spec_gate/tolerance_guard.py`, `src/valvealias/marine_spec_gate/service.py` | `tests/test_marine_spec_gate.py` |
+| M4 | 词条与料号双路召回 | 结合词条倒排与尺寸料号通道执行秩融合召回；历史用途软词折减加权、不参与硬过滤。 | `src/valvealias/spare_matcher/contracts.py`, `src/valvealias/spare_matcher/dual_recall.py`, `src/valvealias/spare_matcher/service.py` | `tests/test_spare_matcher.py`, `tests/test_dialog_context.py` |
 | M5 | 双时点耐压实测兼容 | 按采样与到达双时点过滤试压读数并兼容单位换算。 | `src/valvealias/pressure_telemetry/contracts.py`, `src/valvealias/pressure_telemetry/bar_readings.py`, `src/valvealias/pressure_telemetry/service.py` | `tests/test_pressure_telemetry.py` |
-| M6 | 代用件适配排序 | 综合召回秩次、耐压余量与原厂替换优先级产出清单。 | `src/valvealias/fit_ranker/contracts.py`, `src/valvealias/fit_ranker/seal_scoring.py`, `src/valvealias/fit_ranker/service.py` | `tests/test_fit_ranker.py` |
-| M7 | 领料回执与版本核验 | 签发绑定四类上游版本的领料回执并拦截陈旧引用。 | `src/valvealias/requisition_audit/contracts.py`, `src/valvealias/requisition_audit/slip_ledger.py`, `src/valvealias/requisition_audit/service.py` | `tests/test_requisition_audit.py` |
+| M6 | 代用件适配排序 | 综合召回秩次、耐压余量与原厂替换优先级产出清单；授权拦截空结果给出拒答依据。 | `src/valvealias/fit_ranker/contracts.py`, `src/valvealias/fit_ranker/seal_scoring.py`, `src/valvealias/fit_ranker/service.py` | `tests/test_fit_ranker.py` |
+| M7 | 领料回执与版本核验 | 签发绑定四类上游版本与持有人/授权快照的领料回执；核验入口校验持有人一致与授权生命周期并拦截陈旧引用。 | `src/valvealias/requisition_audit/contracts.py`, `src/valvealias/requisition_audit/slip_ledger.py`, `src/valvealias/requisition_audit/service.py` | `tests/test_requisition_audit.py`, `tests/test_receipt_authorization.py` |
 
 ## 深度陷阱登记表
 
@@ -33,3 +33,6 @@
 | TRAP-50 | 监测实验分组流量配比偏斜（SRM）及异常失败率，超阈值立即触发护栏告警与熔断 | `src/valvealias/pressure_telemetry/bar_readings.py` | `tests/test_pressure_telemetry.py::TestGasketTelemetry::test_srm_guardrail_breach_detection` |
 | TRAP-53 | 上游词典、目录、禁售或遥测任一变更均推进对应世代位并向回执与审计模块实时传播 | `src/valvealias/requisition_audit/service.py` | `tests/test_requisition_audit.py::TestGasketAudit::test_edition_vector_propagation` |
 | TRAP-54 | 脏查询、空白字符或过期凭据进入请求链时优雅退化并返回清晰可观测状态，不崩溃 | `src/valvealias/gasket_lexicon/service.py` | `tests/test_gasket_lexicon.py::TestGasketLexicon::test_dirty_query_graceful_degradation` |
+| TRAP-56 | 多轮续查只补口径时，历史 DN/PN 槽位与经词典解析的材料规范词必须补召回；但切换管系（燃油→压载水）后旧用途/旧材料只能隔离为软信号或释放，不得作为硬过滤或高权重把本次合用件挤出清单 | `src/valvealias/gasket_lexicon/dialog_context.py`, `src/valvealias/spare_matcher/dual_recall.py` | `tests/test_dialog_context.py::TestDialogContextPipeline::test_switch_to_ballast_keeps_current_fit_in_short_list` |
+| TRAP-57 | 两人查到同一份清单必须各领各的回执：回执号种子纳入 `owner_id` 且台账持久化持有人；核验时持有人不一致（含无身份、他人、陌生人）一律按越权拒绝 | `src/valvealias/requisition_audit/slip_ledger.py`, `src/valvealias/requisition_audit/service.py`, `src/valvealias/http_app.py` | `tests/test_receipt_authorization.py::TestReceiptAuthorizationHttp::test_http_two_clerks_each_own_receipt_and_cross_use_403` |
+| TRAP-58 | 回执核验入口在授权撤销或授权窗口越过左闭右开终点后拒绝放行（HTTP 403）；授权变更同时推进 restriction 世代时授权闸门优先于陈旧 409，校验体仍保留世代对照；旧库启动自动补列迁移 | `src/valvealias/requisition_audit/service.py`, `src/valvealias/marine_spec_gate/tolerance_guard.py`, `src/valvealias/db_store.py` | `tests/test_receipt_authorization.py::TestReceiptOwnershipAndGrantGate::test_expired_grant_blocks_verification_with_half_open_boundary` |

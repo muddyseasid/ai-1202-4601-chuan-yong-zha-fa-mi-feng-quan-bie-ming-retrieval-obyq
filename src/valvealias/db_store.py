@@ -105,7 +105,9 @@ def _build_vlv_schema_statements() -> Tuple[str, ...]:
             vlv_editions_json TEXT NOT NULL,
             vlv_edition_digest TEXT NOT NULL,
             vlv_result_ids_json TEXT NOT NULL,
-            vlv_feedback_cnt INTEGER NOT NULL DEFAULT 0
+            vlv_feedback_cnt INTEGER NOT NULL DEFAULT 0,
+            vlv_owner_id TEXT NOT NULL DEFAULT '',
+            vlv_grant_snapshot_json TEXT NOT NULL DEFAULT '{}'
         )
         """,
         """
@@ -145,10 +147,27 @@ class MarineWalLedger:
         with self._vlv_conn:
             for ddl_sql in _build_vlv_schema_statements():
                 self._vlv_conn.execute(ddl_sql)
+            self._migrate_vlv_receipt_columns()
             for slot_name in VLV_EDITION_SLOTS:
                 self._vlv_conn.execute(
                     "INSERT OR IGNORE INTO vlv_edition_ledger (vlv_domain_slot, vlv_generation, vlv_updated_at) VALUES (?, ?, ?)",
                     (slot_name, 1, init_at),
+                )
+
+    def _migrate_vlv_receipt_columns(self) -> None:
+        """为早期版本的回执台账补齐持有人与授权快照列（SQLite 仅支持 ADD COLUMN）。"""
+        vlv_cols = {
+            str(row[1])
+            for row in self._vlv_conn.execute("PRAGMA table_info(vlv_issued_receipts)").fetchall()
+        }
+        vlv_additions = (
+            ("vlv_owner_id", "TEXT NOT NULL DEFAULT ''"),
+            ("vlv_grant_snapshot_json", "TEXT NOT NULL DEFAULT '{}'"),
+        )
+        for vlv_col, vlv_col_ddl in vlv_additions:
+            if vlv_col not in vlv_cols:
+                self._vlv_conn.execute(
+                    f"ALTER TABLE vlv_issued_receipts ADD COLUMN {vlv_col} {vlv_col_ddl}"
                 )
 
     def fetch_vlv_counts(self) -> Dict[str, int]:

@@ -14,6 +14,7 @@ from valvealias.db_store import MarineWalLedger, resolve_vlv_db_path
 from valvealias.http_app import create_vlv_http_server
 from valvealias.pipeline import (
     GasketPipelineConflictError,
+    GasketPipelineReceiptAuthorizationError,
     GasketPipelineStaleReceiptError,
     GasketLookupPipeline,
 )
@@ -85,13 +86,16 @@ def build_vlv_parser() -> argparse.ArgumentParser:
     p_rest.add_argument("--expected-gen", type=int, required=True, help="预期当前目录世代号")
     p_rest.add_argument("--at", default="2026-12-02T11:10:00Z", help="操作时间戳")
 
-    p_verify = sub.add_parser("verify-receipt", help="校验历史回执是否仍然有效")
+    p_verify = sub.add_parser("verify-receipt", help="校验历史回执是否仍然有效（持有人与授权窗口）")
     p_verify.add_argument("--receipt-id", required=True, help="回执编号")
+    p_verify.add_argument("--user-id", default=None, help="核验人用户标识（须与回执持有人一致）")
+    p_verify.add_argument("--at", default=None, help="核验时间戳（ISO-8601 UTC，默认当前 UTC）")
 
     p_fb = sub.add_parser("feedback", help="提交绑定回执的确认反馈")
     p_fb.add_argument("--receipt-id", required=True, help="回执编号")
     p_fb.add_argument("--note", default="cli_confirmed", help="反馈备注")
     p_fb.add_argument("--at", default="2026-12-02T11:15:00Z", help="反馈时间戳")
+    p_fb.add_argument("--user-id", default=None, help="提交人用户标识（须与回执持有人一致）")
 
     return parser
 
@@ -208,15 +212,26 @@ def run_vlv_cli(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if ns.command == "verify-receipt":
-            chk = pipe.verify_vlv_receipt(ns.receipt_id)
+            chk = pipe.verify_vlv_receipt(ns.receipt_id, user_id=ns.user_id, at=ns.at)
             _print_vlv_json(chk)
             return 0 if chk["valid"] else 2
 
         if ns.command == "feedback":
-            _print_vlv_json(pipe.submit_vlv_feedback(ns.receipt_id, ns.note, ns.at))
+            _print_vlv_json(
+                pipe.submit_vlv_feedback(ns.receipt_id, ns.note, ns.at, user_id=ns.user_id)
+            )
             return 0
 
         return 2
+    except GasketPipelineReceiptAuthorizationError as exc:
+        _print_vlv_json(
+            {
+                "error": "VLV_RECEIPT_FORBIDDEN",
+                "reason_code": exc.vlv_check.vlv_block_reason,
+                "check": exc.vlv_check.serialize_vlv_check(),
+            }
+        )
+        return 3
     except (GasketPipelineConflictError, GasketPipelineStaleReceiptError, ValueError) as exc:
         _print_vlv_json({"error": str(exc)})
         return 2

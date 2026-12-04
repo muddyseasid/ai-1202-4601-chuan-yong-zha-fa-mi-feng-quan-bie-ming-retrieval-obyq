@@ -1,7 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, Tuple
 
-
 @dataclass(frozen=True)
 class GasketTermRule:
     vlv_rule_id: str
@@ -73,6 +72,8 @@ class GasketParsedQuery:
     vlv_equiv_map: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
     vlv_overlaps: Tuple[GasketOverlapWarning, ...] = field(default_factory=tuple)
     vlv_carryover: Tuple[str, ...] = field(default_factory=tuple)
+    vlv_context_soft_terms: Tuple[str, ...] = field(default_factory=tuple)
+    vlv_dialog_context: Dict[str, Any] = field(default_factory=dict)
 
     def serialize_vlv_query(self) -> Dict[str, Any]:
         return {
@@ -85,4 +86,6 @@ class GasketParsedQuery:
             "equivalence_classes": {k: list(v) for k, v in self.vlv_equiv_map.items()},
             "overlaps": [ow.serialize_vlv_overlap() for ow in self.vlv_overlaps],
             "context_carryover": list(self.vlv_carryover),
+            "context_soft_terms": list(self.vlv_context_soft_terms),
+            "dialog_context": dict(self.vlv_dialog_context),
         }

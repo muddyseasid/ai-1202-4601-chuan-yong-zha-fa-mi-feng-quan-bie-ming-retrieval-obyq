@@ -173,6 +173,40 @@
       "suspended": true
     }
   ],
+  "grants": [
+    {
+      "user_id": "clerk-a",
+      "tenant": "shipyard-1",
+      "role": "spare_clerk",
+      "win_start": "2026-01-01T00:00:00Z",
+      "win_end": "2027-01-01T00:00:00Z",
+      "revoked": false
+    },
+    {
+      "user_id": "clerk-b",
+      "tenant": "shipyard-1",
+      "role": "spare_clerk",
+      "win_start": "2026-01-01T00:00:00Z",
+      "win_end": "2027-01-01T00:00:00Z",
+      "revoked": false
+    },
+    {
+      "user_id": "clerk-revoked",
+      "tenant": "shipyard-1",
+      "role": "spare_clerk",
+      "win_start": "2026-01-01T00:00:00Z",
+      "win_end": "2027-01-01T00:00:00Z",
+      "revoked": true
+    },
+    {
+      "user_id": "guest-expired",
+      "tenant": "shipyard-1",
+      "role": "guest_clerk",
+      "win_start": "2026-01-01T00:00:00Z",
+      "win_end": "2026-12-01T00:00:00Z",
+      "revoked": false
+    }
+  ],
   "telemetry": [
     {
       "item_id": "VLV-101",

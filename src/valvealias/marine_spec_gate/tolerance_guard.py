@@ -17,8 +17,15 @@ def vlv_verify_user_acl(
     vlv_grant: Optional[GasketAccessGrant],
     vlv_at: str,
 ) -> Optional[str]:
-    if vlv_grant is not None and vlv_grant.vlv_revoked:
+    """校验操作员授权状态：撤销优先，其次按左闭右开窗口判定生效/过期。"""
+    if vlv_grant is None:
+        return None
+    if vlv_grant.vlv_revoked:
         return "VLV_OPERATOR_SUSPENDED"
+    if not vlv_in_half_open(vlv_at, vlv_grant.vlv_win_start, vlv_grant.vlv_win_end):
+        if vlv_at < vlv_grant.vlv_win_start:
+            return "VLV_GRANT_NOT_YET_ACTIVE"
+        return "VLV_GRANT_EXPIRED"
     return None
 
 
